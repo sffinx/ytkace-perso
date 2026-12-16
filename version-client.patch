@@ -1,0 +1,37 @@
+diff --git a/Tweak/Features/Compatibility/SideloadCompatibility.mm b/Tweak/Features/Compatibility/SideloadCompatibility.mm
+index 4d1adc68a30005642aac2b04fc35d6e7c8205d2a..ea997c15b7a7968a6517a42f2d68c9ba40b6467a 100644
+--- a/Tweak/Features/Compatibility/SideloadCompatibility.mm
++++ b/Tweak/Features/Compatibility/SideloadCompatibility.mm
+@@ -9,6 +9,7 @@
+ 
+ static NSString * const YTKACEYouTubeIdentifier = @"com.google.ios.youtube";
+ static NSString * const YTKACEYouTubeName = @"YouTube";
++static NSString *YTKACEOriginalBundleVersion;
+ 
+ static IMP OriginalBundleWithIdentifier;
+ static IMP OriginalBundleIdentifier;
+@@ -146,6 +147,10 @@ static NSString *YTKACEAppIdentifier(id receiver, SEL selector) {
+     return YTKACEYouTubeIdentifier;
+ }
+ 
++static NSString *YTKACEClientVersion(id, SEL) {
++    return YTKACEOriginalBundleVersion;
++}
++
+ static void YTKACESetTemporaryDisabled(id receiver,
+                                        SEL selector,
+                                        BOOL disabled) {
+@@ -260,6 +265,13 @@ static void YTKACEApplicationSetDelegate(UIApplication *receiver,
+ }
+ 
+ void YTKACEInstallSideloadCompatibilityHooks(void) {
++    // YouTube reads CFBundleVersion as its client version. SideStore uses it as a build counter.
++    id version = NSBundle.mainBundle.infoDictionary[@"YTKACEOriginalBundleVersion"];
++    if ([version isKindOfClass:NSString.class] && [version length] > 0) {
++        YTKACEOriginalBundleVersion = [version copy];
++        YTKACEInstallClassHook(@"YTVersionUtils", @"appVersion", (IMP)YTKACEClientVersion, NULL);
++    }
++
+     if (!YTKACEIsSideloaded()) {
+         return;
+     }

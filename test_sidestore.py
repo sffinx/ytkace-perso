@@ -24,7 +24,7 @@ class Publication(unittest.TestCase):
         ipa = self.root / "YouTube-22.ipa"
         with zipfile.ZipFile(ipa, "w") as archive:
             archive.write(self.root / "Info.plist", "Payload/YouTube.app/Info.plist")
-            tweak = b"shouldSelectPivotBarRenderer:forNavigationEndpoint: hasReelWatchEndpoint"
+            tweak = b"shouldSelectPivotBarRenderer:forNavigationEndpoint: hasReelWatchEndpoint YTKACEOriginalBundleVersion"
             archive.writestr("Payload/YouTube.app/Frameworks/YTKACE.dylib", tweak if patched else b"test")
             archive.writestr("Payload/YouTube.app/PlugIns/Test.appex/Info.plist",
                              plistlib.dumps(dict(info, CFBundleVersion=ext_build)))
@@ -35,6 +35,18 @@ class Publication(unittest.TestCase):
         history = [{"version": "21.50.8", "buildVersion": "25"}]
         self.assertEqual(ss.next_numbers(self.info, history, ["YouTube-26.ipa"], 1), ("21.50.9", "27"))
         self.assertEqual(ss.next_numbers(self.info, history, [], 52), ("21.50.9", "52"))
+
+    def test_client_version(self):
+        # Le numéro d’origine peut différer de la version commerciale de YouTube.
+        self.info["CFBundleVersion"] = "21.51.3"
+        ipa = self.ipa()
+        with zipfile.ZipFile(ipa) as archive:
+            app = plistlib.loads(archive.read("Payload/YouTube.app/Info.plist"))
+        self.assertEqual(app["YTKACEOriginalBundleVersion"], "21.51.3")
+        self.assertEqual(ss.inspect_ipa(ipa, original_build="21.51.3")["buildVersion"], "22")
+        self.assertEqual(app["CFBundleShortVersionString"], "21.50.5")
+        with self.assertRaisesRegex(ValueError, "client YouTube"):
+            ss.inspect_ipa(ipa, original_build="22")
 
     def test_manifest(self):
         entry = ss.inspect_ipa(self.ipa())

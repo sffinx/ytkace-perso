@@ -50,6 +50,8 @@ def next_numbers(info, versions, assets, run_number):
 def stamp(bundle, version, build):
     path = bundle / "Info.plist"
     info = plistlib.loads(path.read_bytes())
+    if info["CFBundleIdentifier"] == BUNDLE:
+        info["YTKACEOriginalBundleVersion"] = info["CFBundleVersion"]
     info.update(CFBundleShortVersionString=version, CFBundleVersion=build)
     path.write_bytes(plistlib.dumps(info, fmt=plistlib.FMT_BINARY, sort_keys=False))
     return info
@@ -76,7 +78,7 @@ def package(version, build):
     return ipa, {"entitlements": sorted(entitlements), "privacy": privacy}
 
 
-def inspect_ipa(ipa):
+def inspect_ipa(ipa, original_build=None):
     with zipfile.ZipFile(ipa) as archive:
         main = f"{APP.as_posix()}/Info.plist"
         check(archive.namelist().count(main) == 1, "Info.plist principal ambigu")
@@ -86,6 +88,11 @@ def inspect_ipa(ipa):
         tweak = archive.read(f"{APP.as_posix()}/Frameworks/YTKACE.dylib")
         check(b"shouldSelectPivotBarRenderer:forNavigationEndpoint:" in tweak and
               b"hasReelWatchEndpoint" in tweak, "Correctif de retour des Shorts absent")
+        check(b"YTKACEOriginalBundleVersion" in tweak and info.get("YTKACEOriginalBundleVersion"),
+              "Version d’origine de YouTube absente")
+        if original_build is not None:
+            check(info["YTKACEOriginalBundleVersion"] == original_build,
+                  "La version du client YouTube ne correspond pas à la base")
         for path in archive.namelist():
             if re.fullmatch(r"Payload/YouTube\.app/PlugIns/[^/]+\.appex/Info\.plist", path):
                 ext = plistlib.loads(archive.read(path))
@@ -193,7 +200,7 @@ def publish():
     info = plistlib.loads((APP / "Info.plist").read_bytes())
     version, build = next_numbers(info, previous, files, int(os.environ["GITHUB_RUN_NUMBER"]))
     ipa, permissions = package(version, build)
-    entry = inspect_ipa(ipa)
+    entry = inspect_ipa(ipa, original_build=info["CFBundleVersion"])
     check((entry["version"], entry["buildVersion"]) == (version, build), "Version finale incorrecte")
     entry.update(date=datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
                  downloadURL=f"{url}/{ipa.name}", commit=commit)
