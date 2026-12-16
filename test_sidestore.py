@@ -17,13 +17,14 @@ class Publication(unittest.TestCase):
         self.info = {"CFBundleShortVersionString": "21.50.4", "CFBundleVersion": "21.50.4",
                      "CFBundleIdentifier": ss.BUNDLE, "MinimumOSVersion": "17.0"}
 
-    def ipa(self, ext_build="22"):
+    def ipa(self, ext_build="22", patched=True):
         (self.root / "Info.plist").write_bytes(plistlib.dumps(self.info))
         info = ss.stamp(self.root, "21.50.5", "22")
         ipa = self.root / "YouTube-22.ipa"
         with zipfile.ZipFile(ipa, "w") as archive:
             archive.write(self.root / "Info.plist", "Payload/YouTube.app/Info.plist")
-            archive.writestr("Payload/YouTube.app/Frameworks/YTKACE.dylib", b"test")
+            tweak = b"shouldSelectPivotBarRenderer:forNavigationEndpoint: hasReelWatchEndpoint"
+            archive.writestr("Payload/YouTube.app/Frameworks/YTKACE.dylib", tweak if patched else b"test")
             archive.writestr("Payload/YouTube.app/PlugIns/Test.appex/Info.plist",
                              plistlib.dumps(dict(info, CFBundleVersion=ext_build)))
         return ipa
@@ -53,8 +54,13 @@ class Publication(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "CFBundleVersion"):
             ss.inspect_ipa(self.ipa("21"))
 
+    def test_missing_patch(self):
+        with self.assertRaisesRegex(ValueError, "Correctif"):
+            ss.inspect_ipa(self.ipa(patched=False))
+
+    @patch("builtins.print")
     @patch("sidestore.time.sleep")
-    def test_public_download(self, _sleep):
+    def test_public_download(self, _sleep, _print):
         ipa = self.ipa()
         entry = dict(ss.inspect_ipa(ipa), downloadURL=ipa.as_uri())
         dest = self.root / "public.ipa"
@@ -62,3 +68,16 @@ class Publication(unittest.TestCase):
         for key in ("version", "buildVersion", "size", "sha256"):
             with self.subTest(key=key), self.assertRaises((ValueError, RuntimeError)):
                 ss.verify_ipa(dict(entry, **{key: "0"}), dest)
+
+    @patch("builtins.print")
+    @patch("sidestore.time.sleep")
+    def test_cached_source(self, sleep, _print):
+        source = self.root / "source.json"
+        public = self.root / "public.json"
+        source.write_bytes(b'{"buildVersion":"23"}')
+        expected = ss.digest(source)
+        source.write_bytes(b'{"buildVersion":"22"}')
+        sleep.side_effect = lambda delay: source.write_bytes(b'{"buildVersion":"23"}') if delay else None
+        ss.download(source.as_uri(), public, source.stat().st_size, expected)
+        self.assertEqual(ss.digest(public), expected)
+        self.assertEqual(sleep.call_count, 2)

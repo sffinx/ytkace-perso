@@ -37,9 +37,8 @@ def number(value):
 
 
 def next_numbers(info, versions, assets, run_number):
-    major, minor, patch = max(number(info["CFBundleShortVersionString"]),
-                              *(number(v["version"]) for v in versions),
-                              (0, 0, 0))
+    base = number(info["CFBundleShortVersionString"])
+    major, minor, patch = max([base, *(number(v["version"]) for v in versions)])
     builds = [int(info["CFBundleVersion"].split(".")[0])]
     builds.extend(int(v["buildVersion"]) for v in versions)
     builds.extend(int(m[1]) for name in assets if (m := re.fullmatch(r"YouTube-(\d+)\.ipa", name)))
@@ -82,8 +81,9 @@ def inspect_ipa(ipa):
         check(archive.namelist().count(main) == 1, "Info.plist principal ambigu")
         info = plistlib.loads(archive.read(main))
         check(info["CFBundleIdentifier"] == BUNDLE, "Application inattendue")
-        check(archive.getinfo(f"{APP.as_posix()}/Frameworks/YTKACE.dylib").file_size > 0,
-              "Bibliothèque YTKACE vide")
+        tweak = archive.read(f"{APP.as_posix()}/Frameworks/YTKACE.dylib")
+        check(b"shouldSelectPivotBarRenderer:forNavigationEndpoint:" in tweak and
+              b"hasReelWatchEndpoint" in tweak, "Correctif de retour des Shorts absent")
         for path in archive.namelist():
             if re.fullmatch(r"Payload/YouTube\.app/PlugIns/[^/]+\.appex/Info\.plist", path):
                 ext = plistlib.loads(archive.read(path))
@@ -132,7 +132,7 @@ def verify_ipa(entry, dest):
     download(entry["downloadURL"], dest, entry["size"], entry["sha256"])
     for key, value in inspect_ipa(dest).items():
         check(entry[key] == value, f"IPA téléchargé incohérent pour {key}")
-    print(f"Version {entry['version']}, build {entry['buildVersion']}, "
+    print(f"{entry['downloadURL']} · version {entry['version']}, build {entry['buildVersion']}, "
           f"{entry['size']} octets, SHA-256 {entry['sha256']}", flush=True)
 
 
@@ -198,7 +198,11 @@ def publish():
     gh("release", "upload", "latest", str(staged))
     files = assets()
     new = files[staged.name]
-    check(new["digest"] == "sha256:" + digest(staged), "Empreinte du manifeste incorrecte")
+    uploaded = files[ipa.name]
+    check(uploaded["digest"] == "sha256:" + entry["sha256"] and uploaded["size"] == entry["size"],
+          "Métadonnées GitHub de l’IPA incorrectes")
+    check(new["digest"] == "sha256:" + digest(staged) and new["size"] == staged.stat().st_size,
+          "Métadonnées GitHub de la source incorrectes")
     if old:
         if backup in files:
             gh("api", "-X", "DELETE", f"{api}/assets/{files[backup]['id']}")
