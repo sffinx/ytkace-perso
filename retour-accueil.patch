@@ -1,0 +1,47 @@
+diff --git a/Tweak/Features/Navigation/TabBarHooks.mm b/Tweak/Features/Navigation/TabBarHooks.mm
+index 6e1e51e5672a71133e7d2ff41a55eb026cf1f1a1..f26c8009b024ee64eb4f5903905f20366d932fd7 100644
+--- a/Tweak/Features/Navigation/TabBarHooks.mm
++++ b/Tweak/Features/Navigation/TabBarHooks.mm
+@@ -21,6 +21,7 @@ static IMP OriginalPivotLabelSetAlpha;
+ static IMP OriginalPivotButtonLayout;
+ static IMP OriginalPivotBarLayout;
+ static IMP OriginalPivotControllerAppear;
++static IMP OriginalShouldSelectPivotForEndpoint;
+ static IMP OriginalSetDefaultSelectedPivot;
+ static BOOL YTKACEStartupNative;
+ static IMP OriginalPivotBarStyleColors;
+@@ -77,6 +78,23 @@ static id YTKACEValue(id receiver, NSString *selectorName) {
+         : nil;
+ }
+ 
++// Some Home shelf commands target FEshorts. Let the reel player handle those
++// in the Home navigation stack when the Shorts pivot is hidden.
++static BOOL YTKACEShouldSelectPivotForEndpoint(id controller, SEL selector,
++                                               id renderer, id endpoint) {
++    BOOL matches = ((BOOL (*)(id, SEL, id, id))OriginalShouldSelectPivotForEndpoint)(
++        controller, selector, renderer, endpoint);
++    if (!matches || !YTKACEFeatureEnabled(@"YTKACE.Preference.Tabs.Hidden.Shorts")) return matches;
++
++    SEL hasReel = NSSelectorFromString(@"hasReelWatchEndpoint");
++    if (![endpoint respondsToSelector:hasReel] ||
++        !((BOOL (*)(id, SEL))objc_msgSend)(endpoint, hasReel)) return YES;
++
++    id item = YTKACEValue(renderer, @"yt_pivotBarItem");
++    return !([YTKACEValue(item, @"pivotIdentifier") isEqual:@"FEshorts"] &&
++             [YTKACEValue(controller, @"selectedPivotIdentifier") isEqual:@"FEwhat_to_watch"]);
++}
++
+ static void YTKACESetValue(id receiver, NSString *selectorName, id value) {
+     SEL selector = NSSelectorFromString(selectorName);
+     if (receiver != nil && [receiver respondsToSelector:selector]) {
+@@ -4612,6 +4630,10 @@ void YTKACEInstallTabBarHooks(void) {
+                                   (IMP)YTKACESearchOptOutFrostedPivot,
+                                   &OriginalSearchOptOutFrostedPivot);
+     }
++    YTKACEInstallInstanceHook(@"YTPivotBarViewController",
++                              @"shouldSelectPivotBarRenderer:forNavigationEndpoint:",
++                              (IMP)YTKACEShouldSelectPivotForEndpoint,
++                              &OriginalShouldSelectPivotForEndpoint);
+     YTKACEInstallInstanceHook(@"YTPivotBarViewController",
+                               @"isFrostedPivotBarPermitted",
+                               (IMP)YTKACEFrostedPermitted,

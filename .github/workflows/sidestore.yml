@@ -1,0 +1,91 @@
+name: SideStore
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sidestore-latest
+  queue: max
+
+jobs:
+  build:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      THEOS: ${{ github.workspace }}/.theos
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Tester la publication et identifier la base
+        id: base
+        run: |
+          python3 -m unittest -v
+          echo "commit=$(jq -er .commit base.json)" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@v6
+        with:
+          repository: itzzace/ytkace
+          ref: ${{ steps.base.outputs.commit }}
+          path: upstream
+          persist-credentials: false
+      - name: Appliquer et tester les correctifs
+        working-directory: upstream
+        run: |
+          git apply --check ../*.patch
+          git apply ../*.patch
+          python3 -m unittest discover -s Tests -v
+      - uses: actions/cache@v4
+        id: theos
+        with:
+          path: ${{ env.THEOS }}
+          key: theos-linux-8405d315-v1
+      - name: Installer Theos
+        if: steps.theos.outputs.cache-hit != 'true'
+        run: |
+          curl -fsSL --retry 3 https://raw.githubusercontent.com/roothide/theos/8405d3154af9c452195823f3a486181af04819f2/bin/install-theos -o install-theos
+          echo "b9a86c31d0ef7b3f029c484160bbc034e1700688c07f528c8a0f49f123dc7d60  install-theos" | sha256sum -c
+          bash install-theos
+      - name: Compiler YTKACE pour iOS
+        working-directory: upstream
+        run: |
+          make all FINALPACKAGE=1 THEOS_PACKAGE_SCHEME=rootless DISABLE_ROOTLESS_COMPAT_WARNING=1
+          bash Tools/verify-artifacts.sh dist/YTKACE.dylib
+      - uses: actions/upload-artifact@v7
+        with:
+          name: tweak
+          path: upstream/dist/YTKACE.dylib
+          if-no-files-found: error
+          retention-days: 1
+
+  publish:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          name: tweak
+      - name: Préparer la base vérifiée et le signataire
+        run: |
+          curl -fsSL --retry 3 "$(jq -er .url base.json)" -o base.ipa
+          echo "$(jq -er .sha256 base.json)  base.ipa" | sha256sum -c
+          unzip -q base.ipa
+          test -f Payload/YouTube.app/Frameworks/YTKACE.dylib
+          cp YTKACE.dylib Payload/YouTube.app/Frameworks/
+          curl -fsSL --retry 3 https://github.com/ProcursusTeam/ldid/releases/download/v2.1.5-procursus8/ldid_linux_x86_64 -o ldid
+          echo 'd7d8c8b06ec913b2778e3e2e0306b5383e83fafe994a3f8acf25f4a525e2a9e9  ldid' | sha256sum -c
+          chmod +x ldid
+      - name: Versionner, signer, publier et contrôler les téléchargements
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 sidestore.py

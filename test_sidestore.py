@@ -1,0 +1,64 @@
+import json
+import plistlib
+import tempfile
+import unittest
+import zipfile
+from pathlib import Path
+from unittest.mock import patch
+
+import sidestore as ss
+
+
+class Publication(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+        self.info = {"CFBundleShortVersionString": "21.50.4", "CFBundleVersion": "21.50.4",
+                     "CFBundleIdentifier": ss.BUNDLE, "MinimumOSVersion": "17.0"}
+
+    def ipa(self, ext_build="22"):
+        (self.root / "Info.plist").write_bytes(plistlib.dumps(self.info))
+        info = ss.stamp(self.root, "21.50.5", "22")
+        ipa = self.root / "YouTube-22.ipa"
+        with zipfile.ZipFile(ipa, "w") as archive:
+            archive.write(self.root / "Info.plist", "Payload/YouTube.app/Info.plist")
+            archive.writestr("Payload/YouTube.app/Frameworks/YTKACE.dylib", b"test")
+            archive.writestr("Payload/YouTube.app/PlugIns/Test.appex/Info.plist",
+                             plistlib.dumps(dict(info, CFBundleVersion=ext_build)))
+        return ipa
+
+    def test_build(self):
+        self.assertEqual(ss.next_numbers(self.info, [], {}, 1), ("21.50.5", "22"))
+        history = [{"version": "21.50.8", "buildVersion": "25"}]
+        self.assertEqual(ss.next_numbers(self.info, history, ["YouTube-26.ipa"], 1), ("21.50.9", "27"))
+        self.assertEqual(ss.next_numbers(self.info, history, [], 52), ("21.50.9", "52"))
+
+    def test_manifest(self):
+        entry = ss.inspect_ipa(self.ipa())
+        self.assertEqual((entry["version"], entry["buildVersion"]), ("21.50.5", "22"))
+        entry.update(date="2026-01-02", downloadURL="https://example.org/YouTube-22.ipa")
+        history = [dict(entry, version="21.50.3", buildVersion="9"),
+                   dict(entry, version="21.50.4", buildVersion="11")]
+        data = ss.manifest("test/repo", "abc", entry, history, {})
+        app = json.loads(json.dumps(data))["apps"][0]
+        self.assertEqual(data["sourceURL"], "https://github.com/test/repo/releases/download/latest/source.json")
+        self.assertEqual([x["buildVersion"] for x in app["versions"]], ["22", "11", "9"])
+        for key in ("version", "buildVersion", "size", "sha256", "downloadURL"):
+            self.assertEqual(app[key], app["versions"][0][key])
+        with self.assertRaises(ValueError):
+            ss.manifest("test/repo", "abc", entry, [entry], {})
+
+    def test_inconsistent_extension(self):
+        with self.assertRaisesRegex(ValueError, "CFBundleVersion"):
+            ss.inspect_ipa(self.ipa("21"))
+
+    @patch("sidestore.time.sleep")
+    def test_public_download(self, _sleep):
+        ipa = self.ipa()
+        entry = dict(ss.inspect_ipa(ipa), downloadURL=ipa.as_uri())
+        dest = self.root / "public.ipa"
+        ss.verify_ipa(entry, dest)
+        for key in ("version", "buildVersion", "size", "sha256"):
+            with self.subTest(key=key), self.assertRaises((ValueError, RuntimeError)):
+                ss.verify_ipa(dict(entry, **{key: "0"}), dest)
