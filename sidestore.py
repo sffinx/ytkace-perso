@@ -17,6 +17,7 @@ from pathlib import Path
 
 
 APP = Path("Payload/YouTube.app")
+NAME = "YouTube"
 BUNDLE = "com.google.ios.youtube"
 SOURCE = "source.json"
 
@@ -81,6 +82,7 @@ def inspect_ipa(ipa):
         check(archive.namelist().count(main) == 1, "Info.plist principal ambigu")
         info = plistlib.loads(archive.read(main))
         check(info["CFBundleIdentifier"] == BUNDLE, "Application inattendue")
+        check(info["CFBundleDisplayName"] == NAME, "Nom de l’application inattendu")
         tweak = archive.read(f"{APP.as_posix()}/Frameworks/YTKACE.dylib")
         check(b"shouldSelectPivotBarRenderer:forNavigationEndpoint:" in tweak and
               b"hasReelWatchEndpoint" in tweak, "Correctif de retour des Shorts absent")
@@ -93,22 +95,21 @@ def inspect_ipa(ipa):
                 "minOSVersion": info["MinimumOSVersion"], "size": ipa.stat().st_size, "sha256": digest(ipa)}
 
 
-def manifest(repo, base, current, previous, permissions):
+def manifest(repo, icon, current, previous, permissions):
     url = f"https://github.com/{repo}/releases/download/latest"
-    icon = f"https://raw.githubusercontent.com/itzzace/ytkace/{base}/SafariExtension/Resources/images/icon-512.png"
     versions = sorted([current, *previous], key=lambda v: int(v["buildVersion"]), reverse=True)
     for newer, older in zip(versions, versions[1:]):
         check(int(newer["buildVersion"]) > int(older["buildVersion"]) and
               number(newer["version"]) > number(older["version"]), "Historique incohérent")
     check(versions[0] == current, "Ancienne version en tête")
     app = {
-        "name": "YTKACE", "bundleIdentifier": BUNDLE, "developerName": "YTKACE",
-        "localizedDescription": "YouTube avec YTKACE et retour à l’accueil depuis les Shorts.",
+        "name": NAME, "bundleIdentifier": BUNDLE, "developerName": "YTKACE",
+        "localizedDescription": "Version personnalisée avec YTKACE et retour à l’accueil depuis les Shorts.",
         "iconURL": icon, "appPermissions": permissions, "versions": versions,
         "versionDate": current["date"],
         **{k: current[k] for k in ("version", "buildVersion", "downloadURL", "size", "sha256")},
     }
-    return {"name": "YTKACE perso", "identifier": "io.github." + repo.replace("/", ".").lower(),
+    return {"name": NAME, "identifier": "io.github." + repo.replace("/", ".").lower(),
             "version": 2, "sourceURL": f"{url}/{SOURCE}", "iconURL": icon, "apps": [app], "news": []}
 
 
@@ -199,8 +200,8 @@ def publish():
     gh("release", "upload", "latest", str(ipa))
     verify_ipa(entry, Path("public.ipa"))
 
-    base = json.loads(Path("base.json").read_bytes())["commit"]
-    feed = manifest(repo, base, entry, previous, permissions)
+    icon = json.loads(Path("base.json").read_bytes())["iconURL"]
+    feed = manifest(repo, icon, entry, previous, permissions)
     staged = Path(f"source-{build}.json")
     staged.write_text(json.dumps(feed, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
     gh("release", "upload", "latest", str(staged))

@@ -16,7 +16,7 @@ class Publication(unittest.TestCase):
         self.addCleanup(temp.cleanup)
         self.root = Path(temp.name)
         self.info = {"CFBundleShortVersionString": "21.50.4", "CFBundleVersion": "21.50.4",
-                     "CFBundleIdentifier": ss.BUNDLE, "MinimumOSVersion": "17.0"}
+                     "CFBundleIdentifier": ss.BUNDLE, "CFBundleDisplayName": "YouTube", "MinimumOSVersion": "17.0"}
 
     def ipa(self, ext_build="22", patched=True):
         (self.root / "Info.plist").write_bytes(plistlib.dumps(self.info))
@@ -42,14 +42,21 @@ class Publication(unittest.TestCase):
         entry.update(date="2026-01-02", downloadURL="https://example.org/YouTube-22.ipa")
         history = [dict(entry, version="21.50.3", buildVersion="9"),
                    dict(entry, version="21.50.4", buildVersion="11")]
-        data = ss.manifest("test/repo", "abc", entry, history, {})
+        icon = json.loads(Path(__file__).with_name("base.json").read_bytes())["iconURL"]
+        data = ss.manifest("test/repo", icon, entry, history, {})
         app = json.loads(json.dumps(data))["apps"][0]
+        for item in (data, app):
+            self.assertEqual(item["name"], "YouTube")
+            self.assertEqual(item["iconURL"], icon)
+        self.assertIn("logo_youtube", icon)
+        self.assertEqual(app["bundleIdentifier"], "com.google.ios.youtube")
+        self.assertEqual(data["identifier"], "io.github.test.repo")
         self.assertEqual(data["sourceURL"], "https://github.com/test/repo/releases/download/latest/source.json")
         self.assertEqual([x["buildVersion"] for x in app["versions"]], ["22", "11", "9"])
         for key in ("version", "buildVersion", "size", "sha256", "downloadURL"):
             self.assertEqual(app[key], app["versions"][0][key])
         with self.assertRaises(ValueError):
-            ss.manifest("test/repo", "abc", entry, [entry], {})
+            ss.manifest("test/repo", icon, entry, [entry], {})
 
     def test_inconsistent_extension(self):
         with self.assertRaisesRegex(ValueError, "CFBundleVersion"):
