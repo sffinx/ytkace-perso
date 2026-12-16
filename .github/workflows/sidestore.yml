@@ -39,7 +39,7 @@ jobs:
           git apply --check ../*.patch
           git apply ../*.patch
           python3 -m unittest discover -s Tests -v
-      - uses: actions/cache@v4
+      - uses: actions/cache@v6
         id: theos
         with:
           path: ${{ env.THEOS }}

@@ -1,3 +1,4 @@
+import hashlib
 import json
 import plistlib
 import tempfile
@@ -57,6 +58,17 @@ class Publication(unittest.TestCase):
     def test_missing_patch(self):
         with self.assertRaisesRegex(ValueError, "Correctif"):
             ss.inspect_ipa(self.ipa(patched=False))
+
+    @patch("subprocess.check_output")
+    def test_history(self, get):
+        raw = b'{"apps":[]}\n'
+        asset = {"id": 42, "size": len(raw), "digest": "sha256:" + hashlib.sha256(raw).hexdigest()}
+        get.return_value = raw
+        self.assertEqual(ss.read_history("releases", asset), {"apps": []})
+        self.assertIn("releases/assets/42", get.call_args.args[0])
+        get.return_value = raw[:-1] + b" "
+        with self.assertRaisesRegex(ValueError, "Historique"):
+            ss.read_history("releases", asset)
 
     @patch("builtins.print")
     @patch("sidestore.time.sleep")

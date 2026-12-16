@@ -140,6 +140,15 @@ def gh(*args):
     return subprocess.check_output(["gh", *args], text=True).strip()
 
 
+def read_history(api, asset):
+    # Réserver l’URL publique au contrôle final pour éviter de mettre l’ancien JSON en cache.
+    raw = subprocess.check_output(["gh", "api", f"{api}/assets/{asset['id']}",
+                                   "-H", "Accept: application/octet-stream"])
+    check(len(raw) == asset["size"] and "sha256:" + hashlib.sha256(raw).hexdigest() == asset["digest"],
+          "Historique téléchargé incohérent")
+    return json.loads(raw)
+
+
 def publish():
     repo, commit = os.environ["GITHUB_REPOSITORY"], os.environ["GITHUB_SHA"]
     api = f"repos/{repo}/releases"
@@ -166,8 +175,7 @@ def publish():
     old = files.get(SOURCE)
     previous = []
     if old:
-        download(f"{url}/{SOURCE}", Path(SOURCE), old["size"], old["digest"].removeprefix("sha256:"))
-        feed = json.loads(Path(SOURCE).read_bytes())
+        feed = read_history(api, old)
         check(feed["sourceURL"] == f"{url}/{SOURCE}", "URL de la source inattendue")
         app, = feed["apps"]
         check(app["bundleIdentifier"] == BUNDLE, "Source existante différente")
